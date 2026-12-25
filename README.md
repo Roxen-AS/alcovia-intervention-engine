@@ -3,7 +3,8 @@
 Overview
 A closed-loop intervention prototype: Student web app → Node.js backend → Supabase (Postgres) → n8n human-in-loop automation. Real-time unlock via WebSockets and cheater detection (tab switch). Clean neon cyberpunk UI (demo).
 
-Live App: https://alcovia-intervention-engine.netlify.app/
+Live App: https://alcovia-intervention-engine-three.vercel.app/
+Legacy Netlify: https://alcovia-intervention-engine.netlify.app/
 Backend: <PUT RENDER URL HERE>
 Repo: https://github.com/Roxen-AS/alcovia-intervention-engine
 

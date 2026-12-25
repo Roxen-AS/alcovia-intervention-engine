@@ -67,7 +67,8 @@
   <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
   <script>
     const { useState, useEffect } = React;
-    const BACKEND = "REPLACE_WITH_BACKEND_URL";
+    const BACKEND = "";
+    const HAS_BACKEND = BACKEND && !BACKEND.includes("REPLACE_WITH");
     const STUDENT_ID = "11111111-1111-1111-1111-111111111111";
     function App(){
       const [quiz, setQuiz] = useState(8);
@@ -79,6 +80,7 @@
       const [inFocus, setInFocus] = useState(false);
       const [cheated, setCheated] = useState(false);
       useEffect(()=>{
+        if (!HAS_BACKEND) return;
         fetch(BACKEND + "/student-state/" + STUDENT_ID).then(r=>r.json()).then(data=>{
           if(data.status){
             setStatus(data.status);
@@ -89,22 +91,50 @@
         }).catch(()=>{});
       },[]);
       useEffect(()=>{
-        const socket = io(BACKEND);
-        socket.emit("join", STUDENT_ID);
-        socket.on("status_update", data=>{
-          setStatus(data.status);
-          if(data.status==="On Track"){ setAppState("normal"); setTask(""); setMessage("Back on track"); setCheated(false); document.getElementById("lockedOverlay").classList.remove("show"); }
-          else if(data.status==="Intervention Assigned"){ setAppState("remedial"); setTask(data.task||""); setMessage("Mentor assigned a task"); document.getElementById("lockedOverlay").classList.remove("show"); }
-          else { setAppState("locked"); setMessage("Waiting for mentor..."); document.getElementById("lockedOverlay").classList.add("show"); }
-        });
-        function handleVisibility(){ if(document.hidden && inFocus && appState==="normal"){ setCheated(true); setInFocus(false); setAppState("locked"); setStatus("Cheated"); setMessage("Focus failed: tab switch"); fetch(BACKEND + "/daily-checkin",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({student_id:STUDENT_ID,quiz_score:0,focus_minutes:0})}).catch(()=>{}); document.getElementById("lockedOverlay").classList.add("show"); } }
+        const socket = HAS_BACKEND && window.io ? io(BACKEND) : null;
+        if (socket) {
+          socket.emit("join", STUDENT_ID);
+          socket.on("status_update", data=>{
+            setStatus(data.status);
+            if(data.status==="On Track"){ setAppState("normal"); setTask(""); setMessage("Back on track"); setCheated(false); document.getElementById("lockedOverlay").classList.remove("show"); }
+            else if(data.status==="Intervention Assigned"){ setAppState("remedial"); setTask(data.task||""); setMessage("Mentor assigned a task"); document.getElementById("lockedOverlay").classList.remove("show"); }
+            else { setAppState("locked"); setMessage("Waiting for mentor..."); document.getElementById("lockedOverlay").classList.add("show"); }
+          });
+        }
+        function handleVisibility(){ if(document.hidden && inFocus && appState==="normal"){ setCheated(true); setInFocus(false); setAppState("locked"); setStatus("Cheated"); setMessage("Focus failed: tab switch"); if (HAS_BACKEND) fetch(BACKEND + "/daily-checkin",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({student_id:STUDENT_ID,quiz_score:0,focus_minutes:0})}).catch(()=>{}); document.getElementById("lockedOverlay").classList.add("show"); } }
         document.addEventListener("visibilitychange", handleVisibility);
-        return ()=>{ document.removeEventListener("visibilitychange", handleVisibility); socket.disconnect(); };
+        return ()=>{ document.removeEventListener("visibilitychange", handleVisibility); if (socket) socket.disconnect(); };
       },[inFocus, appState]);
-      function submitCheckin(){ setMessage(""); fetch(BACKEND + "/daily-checkin",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({student_id:STUDENT_ID,quiz_score:Number(quiz),focus_minutes:Number(focus)})}).then(r=>r.json()).then(data=>{ if(data.status==="On Track"){ setStatus("On Track"); setAppState("normal"); setMessage("You are on track"); } else { setStatus("Needs Intervention"); setAppState("locked"); setMessage("Waiting for mentor"); document.getElementById("lockedOverlay").classList.add("show"); } }).catch(()=>{ setMessage("Network error"); }); }
+      function applyLocalLogicGate(q, f){
+        if (q > 7 && f > 60) {
+          setStatus("On Track"); setAppState("normal"); setMessage("Logic Gate Passed: You are on track!");
+        } else {
+          setStatus("Needs Intervention"); setAppState("locked"); setMessage("Logic Gate Failed (requires quiz > 7 & focus > 60m) — waiting for mentor approval");
+          document.getElementById("lockedOverlay").classList.add("show");
+        }
+      }
+      function submitCheckin(){
+        setMessage("");
+        const q = Number(quiz), f = Number(focus);
+        if (!HAS_BACKEND) return applyLocalLogicGate(q, f);
+        fetch(BACKEND + "/daily-checkin",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({student_id:STUDENT_ID,quiz_score:q,focus_minutes:f})}).then(r=>r.json()).then(data=>{ if(data.status==="On Track"){ setStatus("On Track"); setAppState("normal"); setMessage("You are on track"); } else { setStatus("Needs Intervention"); setAppState("locked"); setMessage("Waiting for mentor"); document.getElementById("lockedOverlay").classList.add("show"); } }).catch(()=>{ applyLocalLogicGate(q, f); });
+      }
       function startFocus(){ if(appState!=="normal") return; setInFocus(true); setCheated(false); setMessage("Focus started — do not switch tabs"); }
       function endAndSubmit(){ setInFocus(false); submitCheckin(); }
-      function markComplete(){ fetch(BACKEND + "/complete-intervention",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({student_id:STUDENT_ID})}).then(r=>r.json()).then(data=>{ if(data.status==="On Track"){ setStatus("On Track"); setAppState("normal"); setTask(""); setMessage("Completed — back to normal"); document.getElementById("lockedOverlay").classList.remove("show"); } }).catch(()=>{}); }
+      function simulateMentorApprove(){
+        setStatus("Intervention Assigned"); setAppState("remedial");
+        setTask("Read Chapter 4 and submit a 3-line summary.");
+        setMessage("Mentor approved & assigned remedial task.");
+        document.getElementById("lockedOverlay").classList.remove("show");
+      }
+      function markComplete(){
+        if (!HAS_BACKEND) {
+          setStatus("On Track"); setAppState("normal"); setTask(""); setCheated(false); setMessage("Completed — back on track!");
+          document.getElementById("lockedOverlay").classList.remove("show");
+          return;
+        }
+        fetch(BACKEND + "/complete-intervention",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({student_id:STUDENT_ID})}).then(r=>r.json()).then(data=>{ if(data.status==="On Track"){ setStatus("On Track"); setAppState("normal"); setTask(""); setMessage("Completed — back to normal"); document.getElementById("lockedOverlay").classList.remove("show"); } }).catch(()=>{ setStatus("On Track"); setAppState("normal"); setTask(""); setMessage("Completed — back to normal"); document.getElementById("lockedOverlay").classList.remove("show"); });
+      }
       return React.createElement("div",{className:"wrap"},React.createElement("div",{className:"card"},
         cheated?React.createElement("div",{className:"cheat-badge"},"CHEAT"):null,
         React.createElement("h1",null,"FOCUS MODE"),
@@ -123,7 +153,10 @@
         ),
         appState==="locked" && React.createElement(React.Fragment,null,
           React.createElement("div",{className:"task"},"Analysis in progress. Waiting for mentor..."),
-          React.createElement("div",{className:"small"},"Mentor approval required to unlock.")
+          React.createElement("div",{className:"small"},"Mentor approval required to unlock."),
+          !HAS_BACKEND && React.createElement("div",{className:"row"},
+            React.createElement("button",{className:"btn secondary",onClick:simulateMentorApprove},"Simulate Mentor Approval")
+          )
         ),
         appState==="remedial" && React.createElement(React.Fragment,null,
           React.createElement("div",{className:"task"},"Task: "+(task||"Read Chapter 4 and submit a 3-line summary.")),
